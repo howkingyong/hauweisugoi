@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flood Warning — Mobile</title>
+
+<!-- Tailwind -->
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          brand: {
+            50:'#ECFFFE',100:'#D7FAF8',200:'#BFF3F1',300:'#9FE3E3',
+            400:'#56D4D4',500:'#2BC8C8',600:'#15AEB3',700:'#0F8E92',800:'#0B6E72',900:'#094E51'
+          }
+        }
+      }
+    }
+  }
+</script>
+
+<!-- Icons + Leaflet -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  /* Phone preview shell (desktop) */
+  body{background:#eaf7f7}
+  .phone {
+    width: 100%;
+    max-width: 420px;
+    background: #ECFFFE;
+  }
+  @media (min-width: 768px){
+    .phone {
+      border-radius: 28px;
+      box-shadow: 0 20px 60px rgba(0,0,0,.15);
+      border: 1px solid #cfeeee;
+      margin: 18px auto;
+    }
+  }
+
+  /* Map height tuned for mobile */
+  #map{height:46vh; min-height:320px;}
+  .legend{background:rgba(255,255,255,.9);padding:.4rem .6rem;border-radius:.6rem;border:1px solid #e5e7eb;font-size:.75rem}
+  .legend div{display:flex;align-items:center;gap:.4rem;margin:.1rem 0}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:2px}
+
+  /* Modal plumbing */
+  .modal{display:none}
+  .modal.show{display:flex}
+  /* Keep Leaflet under modals */
+  .leaflet-container,.leaflet-pane,.leaflet-top,.leaflet-bottom{z-index:0!important}
+
+  .chip{padding:.25rem .55rem;border:1px solid #cfeeee;border-radius:999px;background:#f6ffff;font-size:.75rem}
+  .chip.active{background:#2BC8C8;color:white;border-color:#2BC8C8}
+</style>
+</head>
+
+<body>
+<!-- PHONE SHELL -->
+<div class="phone mx-auto min-h-screen flex flex-col overflow-hidden">
+
+  <!-- HEADER -->
+  <header class="sticky top-0 z-50 bg-white/90 backdrop-blur border-b border-brand-100">
+    <div class="px-3 py-2 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-water text-brand-600 text-lg"></i>
+        <h1 class="font-bold text-base">Flood Warning</h1>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="notifBtn" class="relative p-2 rounded-lg hover:bg-brand-100/40">
+          <i class="fa-solid fa-bell text-brand-700"></i>
+          <span id="notifBadge" class="hidden absolute -top-0.5 -right-0.5 bg-red-500 text-white text-[10px] px-1 rounded">0</span>
+        </button>
+        <button id="profileBtn" class="p-2 rounded-lg hover:bg-brand-100/40">
+          <i class="fa-solid fa-user"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CONTENT -->
+  <main class="flex-1 overflow-y-auto px-3 pb-20 space-y-3">
+
+    <!-- MAP -->
+    <section class="bg-white rounded-xl shadow border border-brand-100 overflow-hidden">
+      <div class="flex flex-wrap gap-2 items-center justify-between p-3 border-b border-brand-100">
+        <h2 class="font-semibold text-sm">Live Flood Map</h2>
+        <div class="flex items-center gap-1">
+          <button id="locBtn" class="px-2.5 py-1.5 rounded-lg border text-xs">
+            <i class="fa-solid fa-location-crosshairs mr-1 text-brand-600"></i>Locate
+          </button>
+          <button id="hazardBtn" class="px-2.5 py-1.5 rounded-lg border text-xs">
+            <i class="fa-solid fa-triangle-exclamation mr-1 text-yellow-600"></i>Hazard
+          </button>
+        </div>
+      </div>
+      <div class="relative">
+        <div id="map"></div>
+        <div class="legend absolute top-2 left-2 shadow">
+          <div><i style="background:#91D5FF"></i> Moderate</div>
+          <div><i style="background:#FFB266"></i> Severe</div>
+        </div>
+      </div>
+      <div class="p-3 space-y-2">
+        <div class="flex items-center justify-between">
+          <label class="flex items-center gap-2 text-xs">
+            <input id="openOnlyChk" type="checkbox" class="w-4 h-4">
+            <span>Open shelters only</span>
+          </label>
+          <select id="sortSel" class="px-2 py-1.5 rounded-lg border bg-white text-xs">
+            <option value="name">Sort: Name</option>
+            <option value="occupancy">Sort: Occupancy</option>
+            <option value="distance">Sort: Distance</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <button id="weatherBtn" class="bg-brand-600 text-white px-2 py-2 rounded-lg text-sm">
+            <i class="fa-solid fa-cloud-sun mr-1"></i>Weather
+          </button>
+          <button id="safetyBtn" class="bg-brand-500 text-white px-2 py-2 rounded-lg text-sm">
+            <i class="fa-solid fa-helmet-safety mr-1"></i>Safety
+          </button>
+          <button id="sosBtn" class="bg-red-600 text-white px-2 py-2 rounded-lg text-sm animate-pulse">
+            <i class="fa-solid fa-sos mr-1"></i>SOS
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- WEATHER -->
+    <section id="weatherSection" class="bg-white rounded-xl shadow border border-brand-100 p-3 hidden">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm flex items-center gap-2"><i class="fa-solid fa-cloud text-brand-600"></i> Weather</h3>
+        <span id="weatherLoc" class="text-xs text-slate-500">—</span>
+      </div>
+      <div id="weatherNow" class="mt-2 grid grid-cols-2 gap-2">
+        <div class="p-3 rounded-xl bg-brand-50 border border-brand-100">
+          <p class="text-[12px] text-slate-600">Now</p>
+          <p id="nowTemp" class="text-2xl font-bold">—</p>
+          <p id="nowDesc" class="text-slate-600 text-sm">—</p>
+        </div>
+        <div class="p-3 rounded-xl border border-brand-100">
+          <p class="text-[12px] text-slate-600">Wind / UV</p>
+          <p id="nowWind" class="text-lg font-bold">—</p>
+          <p id="nowDir" class="text-slate-600 text-xs">—</p>
+          <p id="nowHumUv" class="text-slate-600 text-xs mt-1">—</p>
+        </div>
+      </div>
+      <p id="nowSun" class="mt-1 text-[12px] text-slate-500">Sunrise — | Sunset —</p>
+
+      <div class="mt-2 flex gap-1">
+        <button id="tabHourly" class="px-2 py-1 rounded-lg bg-brand-600 text-white text-xs">Today</button>
+        <button id="tabDaily" class="px-2 py-1 rounded-lg border text-xs">7-Day</button>
+        <button id="tabRadar" class="px-2 py-1 rounded-lg border text-xs">Rain %</button>
+      </div>
+
+      <div id="hourlyWrap" class="mt-2 overflow-x-auto">
+        <div id="hourlyList" class="grid grid-flow-col auto-cols-[78px] gap-2"></div>
+      </div>
+
+      <div id="dailyWrap" class="mt-2 hidden">
+        <div id="dailyList" class="grid gap-2"></div>
+      </div>
+
+      <div id="radarWrap" class="mt-2 hidden">
+        <div class="p-2 rounded-xl border border-brand-100">
+          <p class="font-medium text-xs mb-1">Next 12h · Rain probability</p>
+          <div id="rainBars" class="grid grid-cols-12 gap-1"></div>
+          <div class="flex justify-between text-[10px] text-slate-500 mt-1"><span>Now</span><span>+12h</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AFFECTED AREAS -->
+    <section class="bg-white rounded-xl shadow border border-brand-100 p-3">
+      <h3 class="font-bold text-sm mb-2 flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation text-yellow-500"></i> Affected Areas</h3>
+      <ul id="areaList" class="space-y-2"></ul>
+    </section>
+
+    <!-- SHELTERS -->
+    <section class="bg-white rounded-xl shadow border border-brand-100 p-3">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-bold text-sm flex items-center gap-2"><i class="fa-solid fa-house-chimney text-brand-600"></i> Nearby Shelters</h3>
+        <span id="distanceHint" class="text-[10px] text-slate-500 hidden">Sorted by distance</span>
+      </div>
+
+      <!-- Filters -->
+      <div class="flex flex-wrap gap-1 mb-2">
+        <span class="text-[12px] mr-1">Filter:</span>
+        <button class="chip" data-fac="Food">Food</button>
+        <button class="chip" data-fac="Medical">Medical</button>
+        <button class="chip" data-fac="Accessible">Accessible</button>
+        <button class="chip" data-fac="Water">Water</button>
+        <button class="chip" data-fac="Bedding">Bedding</button>
+        <label class="ml-auto flex items-center gap-1 text-xs">
+          <input id="favOnly" type="checkbox" class="w-4 h-4"> Fav
+        </label>
+      </div>
+
+      <ul id="shelterList" class="space-y-2"></ul>
+    </section>
+  </main>
+
+  <!-- (Optional) bottom spacer for iOS home-bar -->
+  <div class="h-4"></div>
+</div><!-- /phone -->
+
+<!-- SAFETY MODAL -->
+<div id="safetyModal" class="modal fixed inset-0 bg-black/50 z-[3000] items-end md:items-center justify-center p-0 md:p-4">
+  <div class="w-full md:w-auto md:max-w-[420px] bg-white rounded-t-2xl md:rounded-xl p-4">
+    <div class="flex items-start justify-between mb-2">
+      <h4 class="text-base font-bold flex items-center gap-2"><i class="fa-solid fa-helmet-safety text-brand-600"></i> Flood Emergency Guides</h4>
+      <button id="safetyClose" class="text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="grid grid-cols-1 gap-3">
+      <article class="bg-white rounded-xl overflow-hidden border border-brand-100 shadow-sm">
+        <img src="https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?q=80&w=1200&auto=format&fit=crop" class="w-full h-36 object-cover" alt="Emergency kit"/>
+        <div class="p-4">
+          <h3 class="font-bold mb-1">Flood Emergency Kit</h3>
+          <p class="text-slate-600 text-sm mb-2">Prepare a complete kit with water, food, first aid, lighting and tools.</p>
+          <button class="text-brand-700 text-sm" data-guide="kit">View Detailed Guide →</button>
+        </div>
+      </article>
+      <article class="bg-white rounded-xl overflow-hidden border border-brand-100 shadow-sm">
+        <img src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?q=80&w=1200&auto=format&fit=crop" class="w-full h-36 object-cover" alt="Evacuation"/>
+        <div class="p-4">
+          <h3 class="font-bold mb-1">Safe Evacuation Guide</h3>
+          <p class="text-slate-600 text-sm mb-2">Move to higher ground early; follow official routes & instructions.</p>
+          <button class="text-brand-700 text-sm" data-guide="evac">View Detailed Guide →</button>
+        </div>
+      </article>
+      <article class="bg-white rounded-xl overflow-hidden border border-brand-100 shadow-sm">
+        <img src="https://images.unsplash.com/photo-1520975922284-8b456906c813?q=80&w=1200&auto=format&fit=crop" class="w-full h-36 object-cover" alt="Survival tips"/>
+        <div class="p-4">
+          <h3 class="font-bold mb-1">Flood Survival Tips</h3>
+          <p class="text-slate-600 text-sm mb-2">Stay informed, avoid floodwater, conserve battery, signal for help.</p>
+          <button class="text-brand-700 text-sm" data-guide="tips">View Detailed Guide →</button>
+        </div>
+      </article>
+    </div>
+    <details class="mt-4 border border-brand-100 rounded-xl p-3">
+      <summary class="cursor-pointer font-semibold text-brand-700">Open Safety Checklist</summary>
+      <div class="mt-2 grid grid-cols-1 gap-3" id="checklistColumns"></div>
+    </details>
+  </div>
+</div>
+
+<!-- GUIDE MODAL -->
+<div id="guideModal" class="modal fixed inset-0 bg-black/50 z-[3000] items-end md:items-center justify-center p-0 md:p-4">
+  <div class="w-full md:w-auto md:max-w-[420px] bg-white rounded-t-2xl md:rounded-xl p-4">
+    <div class="flex items-start justify-between">
+      <h4 id="guideTitle" class="text-base font-bold">Guide</h4>
+      <button id="guideClose" class="text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div id="guideBody" class="mt-2 space-y-1 text-sm text-slate-700"></div>
+  </div>
+</div>
+
+<!-- SHELTER DETAIL MODAL -->
+<div id="shelterModal" class="modal fixed inset-0 bg-black/50 z-[3000] items-end md:items-center justify-center p-0 md:p-4">
+  <div class="w-full md:w-auto md:max-w-[420px] bg-white rounded-t-2xl md:rounded-xl p-4">
+    <div class="flex items-start justify-between">
+      <h4 id="modalTitle" class="text-base font-bold">Shelter</h4>
+      <button id="modalClose" class="text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <p id="modalStatus" class="mt-1 text-sm"></p>
+    <div class="mt-2">
+      <div class="w-full h-2 bg-slate-200 rounded"><div id="modalBar" class="h-2 bg-brand-600 rounded" style="width:0%"></div></div>
+      <p id="modalOccText" class="text-[12px] mt-1 text-slate-600"></p>
+    </div>
+    <div id="modalFacilities" class="mt-2 flex flex-wrap gap-2"></div>
+    <div class="mt-3 grid grid-cols-2 gap-2">
+      <button id="modalRoute" class="bg-brand-600 text-white py-2 rounded-lg text-sm"><i class="fa-solid fa-route mr-1"></i> Route</button>
+      <a id="modalCall" class="border py-2 rounded-lg text-center text-sm"><i class="fa-solid fa-phone mr-1"></i> Call</a>
+      <button id="modalShare" class="col-span-2 border py-2 rounded-lg text-sm"><i class="fa-solid fa-share-nodes mr-1"></i> Share shelter</button>
+    </div>
+  </div>
+</div>
+
+<!-- NOTIFICATIONS DRAWER -->
+<div id="notifDrawer" class="modal fixed inset-0 z-[3000]">
+  <div class="absolute inset-0 bg-black/50"></div>
+  <aside class="absolute right-0 top-0 h-full w-full max-w-[420px] bg-white shadow-2xl p-4 ml-auto">
+    <div class="flex items-center justify-between border-b pb-2">
+      <h4 class="font-bold flex items-center gap-2"><i class="fa-solid fa-bell text-brand-600"></i> Alerts & Notifications</h4>
+      <button id="notifClose" class="text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <ul id="notifList" class="mt-3 space-y-2"></ul>
+  </aside>
+</div>
+
+<!-- SOS MODAL -->
+<div id="sosModal" class="modal fixed inset-0 bg-black/50 z-[3000] items-end md:items-center justify-center p-0 md:p-4">
+  <div class="w-full md:w-auto md:max-w-[420px] bg-white rounded-t-2xl md:rounded-xl p-4">
+    <h3 class="font-bold text-base mb-1 text-center text-red-600"><i class="fa-solid fa-sos"></i> Emergency SOS</h3>
+    <p class="text-[12px] text-slate-600 mb-2 text-center">Your location will be sent to emergency services.</p>
+    <label class="block mb-2 text-sm">Type
+      <select id="sosType" class="w-full border rounded-lg p-2 mt-1 bg-white">
+        <option>Need rescue</option><option>Trapped in flood</option><option>Medical emergency</option><option>Need supplies</option>
+      </select>
+    </label>
+    <textarea id="sosNotes" rows="3" class="w-full border rounded-lg p-2 text-sm bg-white" placeholder="Additional details..."></textarea>
+    <div class="flex gap-2 mt-3">
+      <button id="sosCancel" class="flex-1 border py-2 rounded-lg">Cancel</button>
+      <button id="sosSend" class="flex-1 bg-red-600 text-white py-2 rounded-lg">Send</button>
+    </div>
+  </div>
+</div>
+
+<!-- HAZARD REPORT MODAL -->
+<div id="hazardModal" class="modal fixed inset-0 bg-black/50 z-[3000] items-end md:items-center justify-center p-0 md:p-4">
+  <div class="w-full md:w-auto md:max-w-[420px] bg-white rounded-t-2xl md:rounded-xl p-4">
+    <div class="flex items-start justify-between">
+      <h4 class="text-base font-bold"><i class="fa-solid fa-triangle-exclamation text-yellow-600 mr-1"></i> Report Hazard</h4>
+      <button id="hazardClose" class="text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <label class="block mt-2 text-sm">Type
+      <select id="hazardType" class="w-full border rounded-lg p-2 mt-1 bg-white">
+        <option>Road flooded</option><option>Landslide</option><option>Treefall</option><option>Power outage</option><option>Blocked drain</option>
+      </select>
+    </label>
+    <label class="block mt-2 text-sm">Water depth (cm) — optional
+      <input id="hazardDepth" type="number" class="w-full border rounded-lg p-2 mt-1" placeholder="e.g. 30">
+    </label>
+    <label class="block mt-2 text-sm">Notes
+      <textarea id="hazardNotes" rows="3" class="w-full border rounded-lg p-2 mt-1" placeholder="Describe location/landmark..."></textarea>
+    </label>
+    <div class="flex gap-2 mt-3">
+      <button id="hazardCancel" class="flex-1 border py-2 rounded-lg">Cancel</button>
+      <button id="hazardSend" class="flex-1 bg-brand-600 text-white py-2 rounded-lg">Submit</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROFILE / LOGIN MODAL -->
+<div id="profileModal" class="modal fixed inset-0 bg-black/50 z-[3000] items-end md:items-center justify-center p-0 md:p-4">
+  <div class="w-full md:w-auto md:max-w-[420px] bg-white rounded-t-2xl md:rounded-xl p-4">
+    <div class="flex items-center justify-between border-b pb-2">
+      <h4 class="font-bold text-base"><i class="fa-solid fa-user text-brand-600 mr-1"></i> Profile</h4>
+      <button id="profileClose" class="text-slate-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="profileForm" class="grid grid-cols-1 gap-2 mt-3">
+      <label class="text-sm">Full Name<input name="name" class="w-full border rounded-lg p-2 mt-1" required></label>
+      <label class="text-sm">Umur (Age)<input type="number" name="age" class="w-full border rounded-lg p-2 mt-1"></label>
+      <label class="text-sm">Address<textarea name="address" rows="2" class="w-full border rounded-lg p-2 mt-1"></textarea></label>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="text-sm">Blood Type<select name="blood" class="w-full border rounded-lg p-2 mt-1"><option>A</option><option>B</option><option>AB</option><option>O</option></select></label>
+        <label class="text-sm">Allergy<input name="allergy" class="w-full border rounded-lg p-2 mt-1" placeholder="e.g. Penicillin"></label>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="text-sm">IC Number<input name="ic" class="w-full border rounded-lg p-2 mt-1"></label>
+        <label class="text-sm">Phone Number<input name="phone" class="w-full border rounded-lg p-2 mt-1"></label>
+      </div>
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <span class="font-medium text-sm">Family Members</span>
+          <button type="button" id="addFam" class="text-brand-700 text-xs">+ Add</button>
+        </div>
+        <div id="famList" class="space-y-1"></div>
+      </div>
+      <fieldset class="border rounded-lg p-2">
+        <legend class="px-1 text-sm font-medium">Settings</legend>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="push" class="w-4 h-4"> Enable notifications</label>
+        <label class="flex items-center gap-2 text-sm mt-1"><input type="checkbox" name="shareloc" class="w-4 h-4"> Share location for SOS</label>
+      </fieldset>
+      <div class="flex justify-end gap-2 mt-1">
+        <button type="button" id="logout" class="px-3 py-1.5 border rounded-lg text-sm">Clear</button>
+        <button class="px-3 py-1.5 bg-brand-600 text-white rounded-lg text-sm">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const $  = sel => document.querySelector(sel);
+  const $$ = sel => [...document.querySelectorAll(sel)];
+  const show = el => { el.classList.add('show'); document.body.style.overflow='hidden'; };
+  const hide = el => { el.classList.remove('show'); document.body.style.overflow=''; };
+
+  /* ---------- Utils ---------- */
+  function haversine(a,b){ const R=6371, toRad=d=>d*Math.PI/180;
+    const [la1,lo1]=a,[la2,lo2]=b, dLa=toRad(la2-la1), dLo=toRad(lo2-lo1);
+    const s1=Math.sin(dLa/2)**2, s2=Math.cos(toRad(la1))*Math.cos(toRad(la2))*Math.sin(dLo/2)**2;
+    return 2*R*Math.asin(Math.sqrt(s1+s2));
+  }
+  const degToDir = deg => ['N','NE','E','SE','S','SW','W','NW'][Math.round(deg/45)%8];
+
+  /* ---------- Map ---------- */
+  const map = L.map('map', { zoomControl:true }).setView([1.5602,103.6373],13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+  const floodZones = [
+    {level:'Moderate', colorBorder:'#1890FF', colorFill:'#91D5FF', coords:[[1.555,103.63],[1.565,103.64],[1.575,103.635],[1.57,103.62]]},
+    {level:'Severe', colorBorder:'#FF7D00', colorFill:'#FFB266', coords:[[1.545,103.615],[1.55,103.63],[1.545,103.64],[1.535,103.635]]}
+  ];
+  floodZones.forEach(f=>{
+    L.polygon(f.coords.map(c=>[c[0],c[1]]),{color:f.colorBorder,fillColor:f.colorFill,fillOpacity:.35,weight:2})
+      .bindTooltip(`${f.level} Flood`).addTo(map);
+  });
+
+  /* ---------- Shelters ---------- */
+  let userLL = null;
+  const sheltersRaw=[
+    {name:'Dewan Sultan Iskandar (UTM)',lat:1.5595,lon:103.6383,cap:800,occ:520,fac:['Food','Medical','Accessible','Water','Bedding'],status:'Open',phone:'+6075533333', place:'Universiti Teknologi Malaysia'},
+    {name:'Masjid Sultan Ismail UTM',   lat:1.5609,lon:103.6415,cap:600,occ:340,fac:['Food','Water','Accessible'],status:'Open',phone:'+6075535555', place:'Kampung Skudai Kiri'},
+    {name:'Dewan Raya Taman Universiti',lat:1.5458,lon:103.6295,cap:500,occ:410,fac:['Food','Water','Bedding'],status:'Near Capacity',phone:'+6075210000', place:'Taman Universiti'},
+    {name:'SMK Skudai (Hall)',         lat:1.5368,lon:103.6525,cap:900,occ:620,fac:['Food','Medical','Accessible','Water'],status:'Open',phone:'+6075561000', place:'Skudai'},
+    {name:'SK Taman Universiti 1',     lat:1.5416,lon:103.6347,cap:700,occ:280,fac:['Food','Water','Accessible'],status:'Open',phone:'+6075201234', place:'Taman Universiti'}
+  ];
+  let shelters=[...sheltersRaw];
+
+  const facilityIcon = f => ({Food:'<i class="fa-solid fa-utensils"></i>',Medical:'<i class="fa-solid fa-kit-medical"></i>',Accessible:'<i class="fa-solid fa-wheelchair"></i>',Water:'<i class="fa-solid fa-droplet"></i>',Bedding:'<i class="fa-solid fa-bed"></i>'}[f] || '<i class="fa-solid fa-circle-info"></i>');
+
+  const favSet = new Set(JSON.parse(localStorage.getItem('favShelters')||'[]'));
+  function toggleFav(name){ if (favSet.has(name)) favSet.delete(name); else favSet.add(name); localStorage.setItem('favShelters', JSON.stringify([...favSet])); renderShelterList(); renderShelterMarkers(); }
+
+  const shelterMarkers=[];
+  function renderShelterMarkers(){ shelterMarkers.forEach(m=>map.removeLayer(m));
+    shelters.forEach(s=>{
+      if ($('#openOnlyChk').checked && s.status!=='Open') return;
+      const activeFac = $$('.chip.active').map(x=>x.dataset.fac);
+      if (activeFac.length && !activeFac.every(f=>s.fac.includes(f))) return;
+      if ($('#favOnly').checked && !favSet.has(s.name)) return;
+
+      const m=L.marker([s.lat,s.lon]).addTo(map);
+      m.bindPopup(`<b>${s.name}</b><br>${s.occ}/${s.cap} occupied<br>${s.fac.map(f=>facilityIcon(f)+' '+f).join(' · ')}`);
+      shelterMarkers.push(m);
+    });
+  }
+
+  /* ---------- Weather (demo data) ---------- */
+  $('#weatherLoc').textContent = 'Your Area';
+  const now = { temp: 29, desc:'Showers', wind: 14, windDeg: 110, hum: 84, uv: 6, sunrise:'07:05', sunset:'19:12' };
+  $('#nowTemp').textContent = `${now.temp}°C`;
+  $('#nowDesc').textContent = now.desc;
+  $('#nowWind').textContent = `${now.wind} km/h`;
+  $('#nowDir').textContent = `Dir: ${degToDir(now.windDeg)} (${now.windDeg}°)`;
+  $('#nowHumUv').textContent = `RH ${now.hum}% · UV ${now.uv}`;
+  $('#nowSun').textContent = `Sunrise ${now.sunrise} | Sunset ${now.sunset}`;
+
+  const hourly = Array.from({length:24}, (_,i)=>({
+    hour: (new Date(Date.now()+i*3600e3)).getHours().toString().padStart(2,'0'),
+    temp: 28 - Math.max(0,i-6)*0.4 + (Math.random()*1.2-0.6),
+    rain: Math.min(100, Math.round(20 + i*3 + Math.random()*25))
+  }));
+  hourly.forEach(h=>{
+    $('#hourlyList').insertAdjacentHTML('beforeend', `
+      <div class="p-2 rounded-lg border border-brand-100 text-center">
+        <p class="text-[11px] text-slate-600">${h.hour}:00</p>
+        <i class="fa-solid fa-cloud-showers-heavy text-brand-600 my-1"></i>
+        <p class="text-sm font-semibold">${h.temp.toFixed(0)}°</p>
+        <div class="w-full h-2 bg-brand-100 rounded mt-1"><div class="h-2 bg-brand-600 rounded" style="width:${h.rain}%"></div></div>
+        <p class="text-[10px] text-slate-500 mt-1">${h.rain}%</p>
+      </div>`);
+  });
+
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const daily = Array.from({length:7}, (_,i)=>({
+    day: days[new Date(Date.now()+i*86400e3).getDay()],
+    hi: Math.round(29 + Math.random()*3),
+    lo: Math.round(23 + Math.random()*2),
+    rain: Math.round(40 + Math.random()*50),
+    desc: ['Cloudy','Light Rain','Heavy Rain','Showers','Thunderstorms'][Math.floor(Math.random()*5)]
+  }));
+  daily.forEach(d=>{
+    $('#dailyList').insertAdjacentHTML('beforeend', `
+      <div class="p-2 rounded-xl border border-brand-100">
+        <div class="flex items-center justify-between">
+          <p class="font-semibold">${d.day}</p><span class="text-xs text-slate-600">${d.desc}</span>
+        </div>
+        <div class="mt-1 flex items-center justify-between">
+          <span class="text-base font-bold">${d.hi}°</span>
+          <span class="text-slate-500">${d.lo}°</span>
+          <div class="flex-1 mx-2 h-2 bg-brand-100 rounded"><div class="h-2 bg-brand-600 rounded" style="width:${d.rain}%"></div></div>
+          <span class="text-xs">${d.rain}%</span>
+        </div>
+      </div>`);
+  });
+
+  hourly.slice(0,12).forEach(h=>{
+    $('#rainBars').insertAdjacentHTML('beforeend', `
+      <div class="flex flex-col items-center">
+        <div class="w-3 bg-brand-600 rounded" style="height:${Math.max(6,h.rain*0.9)}px"></div>
+        <span class="text-[10px] text-slate-500 mt-1">${h.hour}</span>
+      </div>`);
+  });
+
+  const hourlyWrap=$('#hourlyWrap'), dailyWrap=$('#dailyWrap'), radarWrap=$('#radarWrap');
+  $('#tabHourly').onclick=()=>{ hourlyWrap.classList.remove('hidden'); dailyWrap.classList.add('hidden'); radarWrap.classList.add('hidden'); };
+  $('#tabDaily').onclick =()=>{ hourlyWrap.classList.add('hidden'); dailyWrap.classList.remove('hidden'); radarWrap.classList.add('hidden'); };
+  $('#tabRadar').onclick =()=>{ hourlyWrap.classList.add('hidden'); dailyWrap.classList.add('hidden'); radarWrap.classList.remove('hidden'); };
+
+  /* ---------- Affected Areas ---------- */
+  const affected=[{area:'Pasir Gudang',level:'Red Alert',desc:'River exceeds danger level'},{area:'Riverside',level:'Yellow Alert',desc:'Localized flooding'},{area:'Lowlands',level:'Blue Alert',desc:'Rising water levels'}];
+  affected.forEach(a=>{
+    const color=a.level.includes('Red')?'red':a.level.includes('Yellow')?'yellow':'blue';
+    $('#areaList').insertAdjacentHTML('beforeend',`
+      <li class='p-2 border rounded-xl border-brand-100'>
+        <p class='font-semibold text-sm flex items-center gap-2'><i class="fa-solid fa-location-dot text-${color}-600"></i> ${a.area}
+        <span class='ml-2 text-[11px] text-${color}-600 font-medium'>${a.level}</span></p>
+        <p class='text-[12px] text-slate-600'>${a.desc}</p>
+      </li>`);
+  });
+
+  /* ---------- Shelter list + detail ---------- */
+  const shelterList=$('#shelterList');
+  const occupancyClass = pct => pct>=90?'bg-red-500': pct>=70?'bg-yellow-500':'bg-brand-600';
+
+  function passesFilters(s){
+    const activeFac = $$('.chip.active').map(x=>x.dataset.fac);
+    if (activeFac.length && !activeFac.every(f=>s.fac.includes(f))) return false;
+    if ($('#openOnlyChk').checked && s.status!=='Open') return false;
+    if ($('#favOnly').checked && !favSet.has(s.name)) return false;
+    return true;
+  }
+
+  function renderShelterList(){
+    shelterList.innerHTML='';
+    shelters.forEach((s,i)=>{
+      if (!passesFilters(s)) return;
+      const pct=Math.round((s.occ/s.cap)*100);
+      const distTxt=s.distKm!=null?` • ${s.distKm.toFixed(1)} km`: '';
+      const fav = favSet.has(s.name);
+      shelterList.insertAdjacentHTML('beforeend',`
+        <li class='p-2 border rounded-xl border-brand-100'>
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class='font-bold text-sm truncate'>${s.name}</p>
+              <p class='text-[12px] text-slate-500'>${s.place || ''}${distTxt}</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button class="text-brand-700 text-[12px] underline-offset-2 hover:underline" data-detail="${i}">Details</button>
+              <button class="text-lg ${fav?'text-yellow-500':'text-slate-400'}" title="Favourite" data-fav="${s.name}"><i class="fa-solid fa-star"></i></button>
+            </div>
+          </div>
+          <p class='text-[12px] mt-1'>${s.status} • ${s.occ}/${s.cap} (${pct}%)</p>
+          <div class='w-full h-2 bg-brand-100 rounded my-1'><div class='h-2 ${occupancyClass(pct)} rounded' style='width:${pct}%'></div></div>
+          <div class="flex flex-wrap gap-1 text-[12px] mt-1">
+            ${s.fac.map(f=>`<span class="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-brand-100">${facilityIcon(f)} ${f}</span>`).join('')}
+          </div>
+          <div class="mt-2 grid grid-cols-2 gap-2">
+            <button class='px-2 py-1.5 bg-brand-600 text-white rounded text-sm' onclick="window.open('https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}')"><i class="fa-solid fa-route mr-1"></i>Route</button>
+            <a class='px-2 py-1.5 border rounded text-center text-sm' href="tel:${s.phone}"><i class="fa-solid fa-phone mr-1"></i>Call</a>
+          </div>
+        </li>`);
+    });
+  }
+
+  renderShelterMarkers();
+  renderShelterList();
+
+  shelterList.addEventListener('click',(e)=>{
+    const favName = e.target.closest('[data-fav]')?.dataset?.fav;
+    if (favName){ toggleFav(favName); return; }
+    const idx=e.target?.dataset?.detail; if(idx==null) return;
+    const s=shelters[idx]; const pct=Math.round((s.occ/s.cap)*100);
+    $('#modalTitle').textContent=s.name;
+    $('#modalStatus').textContent=`${s.place ? s.place+' • ' : ''}Status: ${s.status}`;
+    $('#modalBar').style.width=pct+'%';
+    $('#modalBar').className=`h-2 ${occupancyClass(pct)} rounded`;
+    $('#modalOccText').textContent=`${s.occ}/${s.cap} occupied (${pct}%)`;
+    const facDiv=$('#modalFacilities'); facDiv.innerHTML='';
+    s.fac.forEach(f=>facDiv.insertAdjacentHTML('beforeend',`<span class="inline-flex items-center gap-2 px-2 py-1 rounded-full border border-brand-100">${facilityIcon(f)} ${f}</span>`));
+    $('#modalRoute').onclick=()=>window.open(`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`);
+    $('#modalCall').href=`tel:${s.phone}`;
+    $('#modalShare').onclick=async()=>{
+      const url=`https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}`;
+      const text=`Shelter: ${s.name} (${s.place||'nearby'})`;
+      if (navigator.share){ try{ await navigator.share({title:s.name,text, url}); }catch(_){ } }
+      else { await navigator.clipboard.writeText(`${text}\n${url}`); alert('Share link copied'); }
+    };
+    show($('#shelterModal'));
+  });
+
+  /* ---------- Filters & sort ---------- */
+  $('#openOnlyChk').addEventListener('change', ()=>{ renderShelterMarkers(); renderShelterList(); });
+  $('#favOnly').addEventListener('change', ()=>{ renderShelterMarkers(); renderShelterList(); });
+  $$('.chip').forEach(ch=>ch.addEventListener('click',()=>{ ch.classList.toggle('active'); renderShelterMarkers(); renderShelterList(); }));
+  $('#sortSel').addEventListener('change', ()=>{
+    const v = $('#sortSel').value;
+    if (v==='name') shelters.sort((a,b)=>a.name.localeCompare(b.name));
+    if (v==='occupancy') shelters.sort((a,b)=>(b.occ/b.cap)-(a.occ/a.cap));
+    if (v==='distance' && userLL) shelters.sort((a,b)=>(a.distKm||1e9)-(b.distKm||1e9));
+    renderShelterList();
+  });
+
+  /* ---------- Safety + Guides + Checklist ---------- */
+  const safetyModal = $('#safetyModal'), guideModal = $('#guideModal');
+  $('#safetyBtn').onclick = () => show(safetyModal);
+  $('#safetyClose').onclick = () => hide(safetyModal);
+  safetyModal.addEventListener('click', e => { if(e.target.id==='safetyModal') hide(safetyModal); });
+  const guideDB = {
+    kit:{title:'Flood Emergency Kit', body:['Water (4L per person/day, 3 days).','Non-perishable food (3 days).','First aid kit & medicines.','Flashlight + batteries + power bank.','Whistle, waterproof matches, multi-tool.','Important documents in waterproof pouch.']},
+    evac:{title:'Safe Evacuation Guide', body:['Move to higher ground when alerts escalate.','Never walk/drive through moving water.','Switch off mains if safe.','Follow official routes to open shelters.','Keep family together; inform contacts.']},
+    tips:{title:'Flood Survival Tips', body:['Monitor official alerts.','Avoid floodwater if possible.','Conserve battery; prefer texts.','If trapped, signal with light/whistle/cloth.']}
+  };
+  safetyModal.addEventListener('click', e=>{
+    const k = e.target?.dataset?.guide; if(!k) return;
+    const g = guideDB[k];
+    $('#guideTitle').textContent = g.title;
+    $('#guideBody').innerHTML = g.body.map(p=>`<p>• ${p}</p>`).join('');
+    show(guideModal);
+  });
+  $('#guideClose').onclick = ()=>hide(guideModal);
+  guideModal.addEventListener('click', e=>{ if(e.target.id==='guideModal') hide(guideModal); });
+
+  // Checklist
+  const checklist = {
+    'Before Flood':['Prepare emergency kit','Store drinking water','Charge power banks','Backup documents in waterproof bag','Check drainage','Plan evacuation routes'],
+    'During Flood':['Turn off electricity','Avoid flooded roads','Move to higher ground','Listen to official alerts','Keep warm','Help kids/elderly first'],
+    'After Flood':['Avoid damaged buildings','Wear gloves & boots','Boil water before drinking','Photograph damages for insurance','Disinfect surfaces','Check gas leaks']
+  };
+  const cols = $('#checklistColumns');
+  function renderChecklistColumns(){
+    cols.innerHTML='';
+    Object.entries(checklist).forEach(([title,items])=>{
+      const saved = new Set(JSON.parse(localStorage.getItem('checklist_done')||'[]'));
+      const box = document.createElement('div'); box.className='border border-brand-100 rounded-xl p-2';
+      box.innerHTML = `<h5 class="font-semibold mb-1">${title}</h5>`;
+      const ul = document.createElement('ul'); ul.className='space-y-1';
+      items.forEach(it=>{
+        const key = `${title}::${it}`;
+        const li = document.createElement('li'); li.className='flex items-center gap-2';
+        li.innerHTML = `<input type="checkbox" data-key="${key}" class="w-4 h-4" ${saved.has(key)?'checked':''}><span class="text-sm">${it}</span>`;
+        ul.appendChild(li);
+      });
+      box.appendChild(ul); cols.appendChild(box);
+      box.querySelectorAll('input[type="checkbox"]').forEach(cb=>{
+        cb.addEventListener('change',()=>{
+          const set = new Set(JSON.parse(localStorage.getItem('checklist_done')||'[]'));
+          if (cb.checked) set.add(cb.dataset.key); else set.delete(cb.dataset.key);
+          localStorage.setItem('checklist_done', JSON.stringify([...set]));
+        });
+      });
+    });
+  }
+  renderChecklistColumns();
+
+  /* ---------- Notifications ---------- */
+  const notifDrawer = $('#notifDrawer'), notifList = $('#notifList'), notifBadge = $('#notifBadge');
+  let notifications = JSON.parse(localStorage.getItem('notifications')||'[]');
+  function renderNotifs(){
+    notifList.innerHTML = notifications.map(n=>`
+      <li class="p-2 border rounded-lg border-brand-100">
+        <p class="font-semibold text-sm">${n.title}</p>
+        <p class="text-[12px] text-slate-600">${n.msg}</p>
+        <p class="text-[10px] text-slate-400 mt-1">${new Date(n.ts).toLocaleString()}</p>
+      </li>`).join('') || '<p class="text-sm text-slate-500 mt-3">No notifications yet.</p>';
+    const unseen = notifications.filter(n=>!n.seen).length;
+    if (unseen>0){ notifBadge.textContent=unseen; notifBadge.classList.remove('hidden'); }
+    else notifBadge.classList.add('hidden');
+    localStorage.setItem('notifications', JSON.stringify(notifications));
+  }
+  function addNotif(title,msg){ notifications.unshift({title,msg,ts:Date.now(),seen:false}); renderNotifs(); }
+  renderNotifs();
+  setInterval(()=>{
+    const samples=[['Rain Alert','Heavy rain expected in the next 3 hours.'],['River Level','River at Pasir Gudang near warning threshold.'],['Shelter Update','Dewan Raya Taman Universiti is near capacity.'],['Road Closure','Lowlands road closed due to flooding.']];
+    const p=samples[Math.floor(Math.random()*samples.length)]; addNotif(p[0],p[1]);
+  },45000);
+  $('#notifBtn').onclick = ()=>{ show(notifDrawer); notifications = notifications.map(n=>({...n,seen:true})); renderNotifs(); };
+  $('#notifClose').onclick = ()=>hide(notifDrawer);
+  notifDrawer.addEventListener('click', e=>{ if(e.target.id==='notifDrawer') hide(notifDrawer); });
+
+  /* ---------- SOS ---------- */
+  const sosModal=$('#sosModal');
+  $('#sosBtn').onclick=()=>show(sosModal);
+  $('#sosCancel').onclick=()=>hide(sosModal);
+  $('#sosSend').onclick=async()=>{
+    let lat=null,lon=null;
+    if(navigator.geolocation){
+      try{ const pos=await new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(res,rej,{timeout:6000}));
+        lat=pos.coords.latitude; lon=pos.coords.longitude; }catch(_){}
+    }
+    console.log('SOS',{type:$('#sosType').value,notes:$('#sosNotes').value,lat,lon});
+    alert('SOS sent to emergency services!');
+    hide(sosModal);
+  };
+
+  /* ---------- Hazard Report ---------- */
+  const hazardModal=$('#hazardModal');
+  $('#hazardBtn').onclick=()=>show(hazardModal);
+  $('#hazardClose').onclick=()=>hide(hazardModal);
+  $('#hazardCancel').onclick=()=>hide(hazardModal);
+  $('#hazardSend').onclick=async()=>{
+    let lat=null,lon=null;
+    if(navigator.geolocation){
+      try{ const pos=await new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(res,rej,{timeout:6000}));
+        lat=pos.coords.latitude; lon=pos.coords.longitude; }catch(_){}
+    }
+    const payload={type:$('#hazardType').value,depth:$('#hazardDepth').value,notes:$('#hazardNotes').value,lat,lon,ts:new Date().toISOString()};
+    console.log('Hazard report',payload);
+    alert('Thank you. Your hazard report was submitted.');
+    hide(hazardModal);
+  };
+
+  /* ---------- Locate & distance ---------- */
+  $('#locBtn').onclick=async()=>{
+    if(!navigator.geolocation){ alert('Geolocation not supported'); return; }
+    const pos=await new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(res,rej,{enableHighAccuracy:true,timeout:8000}));
+    userLL=[pos.coords.latitude,pos.coords.longitude];
+    L.marker(userLL).addTo(map).bindPopup('You are here').openPopup();
+    map.setView(userLL,14);
+    shelters=sheltersRaw.map(s=>({...s,distKm:haversine(userLL,[s.lat,s.lon])}));
+    $('#distanceHint').classList.remove('hidden');
+    if($('#sortSel').value==='distance'){ shelters.sort((a,b)=>a.distKm-b.distKm); }
+    renderShelterMarkers(); renderShelterList();
+  };
+
+  /* ---------- Profile ---------- */
+  const profileModal = $('#profileModal'), famList = $('#famList');
+  function famRow(name='',blood=''){ const row=document.createElement('div'); row.className='grid grid-cols-2 gap-2';
+    row.innerHTML=`<input data-k="name" class="border rounded-lg p-2" placeholder="Name" value="${name}">
+                    <input data-k="blood" class="border rounded-lg p-2" placeholder="Blood type" value="${blood}">`; return row; }
+  function loadProfile(){ const p=JSON.parse(localStorage.getItem('profile')||'{}'); const f=$('#profileForm');
+    f.name.value=p.name||''; f.age.value=p.age||''; f.address.value=p.address||''; f.blood.value=p.blood||'A';
+    f.allergy.value=p.allergy||''; f.ic.value=p.ic||''; f.phone.value=p.phone||''; f.push.checked=!!p.push; f.shareloc.checked=!!p.shareloc;
+    famList.innerHTML=''; (p.family||[]).forEach(m=>famList.appendChild(famRow(m.name,m.blood))); }
+  function saveProfile(e){ e.preventDefault(); const f=$('#profileForm');
+    const family=[...famList.children].map(row=>({name:row.querySelector('[data-k="name"]').value.trim(),blood:row.querySelector('[data-k="blood"]').value.trim()})).filter(x=>x.name);
+    const prof={name:f.name.value.trim(),age:f.age.value,address:f.address.value.trim(),blood:f.blood.value,allergy:f.allergy.value.trim(),ic:f.ic.value.trim(),phone:f.phone.value.trim(),push:f.push.checked,shareloc:f.shareloc.checked,family};
+    localStorage.setItem('profile',JSON.stringify(prof)); alert('Profile saved.'); hide(profileModal); }
+  $('#profileBtn').onclick=()=>{ loadProfile(); show(profileModal); };
+  $('#profileClose').onclick=()=>hide(profileModal);
+  $('#addFam').onclick=()=>famList.appendChild(famRow());
+  $('#logout').onclick=()=>{ localStorage.removeItem('profile'); loadProfile(); };
+  $('#profileForm').addEventListener('submit', saveProfile);
+
+  /* ---------- Toggles ---------- */
+  $('#weatherBtn').onclick=()=>$('#weatherSection').classList.toggle('hidden');
+});
+</script>
+</body>
+</html>
